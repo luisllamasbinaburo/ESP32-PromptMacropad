@@ -12,7 +12,7 @@
   <text x="105" y="96" text-anchor="middle" font-size="13" fill="#57606a">debounce, one prompt</text>
   <text x="105" y="114" text-anchor="middle" font-size="13" fill="#57606a">at a time, never</text>
   <text x="105" y="132" text-anchor="middle" font-size="13" fill="#57606a">resent on its own</text>
-  <text x="105" y="156" text-anchor="middle" font-size="12" fill="#8b949e">StickC Plus · Core2</text>
+  <text x="105" y="156" text-anchor="middle" font-size="12" fill="#8b949e">Core2 · M5Paper · StickC Plus</text>
 
   <!-- 2. Broker -->
   <rect x="245" y="40" width="160" height="130" rx="12" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>

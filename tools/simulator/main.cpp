@@ -4,6 +4,7 @@
 // M5Unified headers, presses the virtual buttons and records:
 //   demo.gif         an M5Stack Core2 next to a chat window on the computer, where the prompts appear
 //   stickc-plus.png  the M5StickC Plus: no bridge, selecting a prompt with B, typing it
+//   m5paper.png      the M5Paper e-paper screen, ready and while typing
 //
 // The PC bridge is fake: what it "types" goes to the chat box of the drawing.
 //
@@ -203,11 +204,11 @@ struct Device {
     bool busy() const { return pad.status() == PadStatus::Sending || pad.status() == PadStatus::Typing; }
 };
 
-static std::unique_ptr<Device> StartDevice(int w, int h, bool touch) {
+static std::unique_ptr<Device> StartDevice(int w, int h, bool touch, bool epd = false) {
     g_simMillis = 0;
     M5.Touch.enabled = touch;
     M5.Touch.finger.pressed = false;
-    M5.Display.setPanel(w, h);
+    M5.Display.setPanel(w, h, epd);
     M5.begin(M5.config());
     auto device = std::make_unique<Device>();
     device->view.begin(Prompts, PromptCount);
@@ -215,10 +216,11 @@ static std::unique_ptr<Device> StartDevice(int w, int h, bool touch) {
     return device;
 }
 
-// Puts the simulated finger on the centre of a button: the same grid PadView computes on the Core2
+// Puts the simulated finger on the centre of a button: the same grid PadView computes
 static void FingerOn(int button, bool down) {
     const int w = M5.Display.width(), h = M5.Display.height();
-    const int header = 30, pad = 6;
+    const bool large = std::min(w, h) >= 480;
+    const int header = large ? 72 : 30, pad = large ? 16 : 6;
     const int cols = w > h ? 2 : 1, rows = int((PromptCount + cols - 1) / cols);
     const int cellW = (w - pad * (cols + 1)) / cols, cellH = (h - header - pad * rows) / rows;
     M5.Touch.finger.x = int16_t(pad + (button % cols) * (cellW + pad) + cellW / 2);
@@ -242,7 +244,7 @@ static Image DeviceBody(int screenW, int screenH, int side, int top, int bottom,
 
 static void DrawScreen(Image& img, int x0, int y0, bool showFinger) {
     for (int y = 0; y < M5.Display.height(); y++)
-        for (int x = 0; x < M5.Display.width(); x++) img.set(x0 + x, y0 + y, Rgb888(M5.Display.readPixel(x, y)));
+        for (int x = 0; x < M5.Display.width(); x++) img.set(x0 + x, y0 + y, Rgb888(M5.Display.visiblePixel(x, y)));
     if (showFinger && M5.Touch.finger.pressed) {
         // A ring where the finger is
         const int fx = x0 + M5.Touch.finger.x, fy = y0 + M5.Touch.finger.y;
@@ -498,10 +500,37 @@ static void RecordStick(const std::string& out) {
     WritePng(out + "stickc-plus.png", Scale2(all));
 }
 
+// ---------------------------------------------------------------- the M5Paper screen
+
+static void RecordPaper(const std::string& out) {
+    // Ready, and typing "Write tests" (the e-paper shows the last refresh)
+    constexpr int W = 540, H = 960, SIDE = 22, TOP = 22, BOTTOM = 48, SPACE = 40;
+    auto device = StartDevice(W, H, true, true);
+    device->bridge.up = true;
+    device->run(1000);
+    Image ready = DeviceBody(W, H, SIDE, TOP, BOTTOM, 24, 0x3A3B41);
+    DrawScreen(ready, SIDE, TOP, false);
+
+    FingerOn(1, true);
+    device->run(300);
+    M5.Touch.finger.pressed = false;
+    device->run(200);
+    Image typing = DeviceBody(W, H, SIDE, TOP, BOTTOM, 24, 0x3A3B41);
+    DrawScreen(typing, SIDE, TOP, false);
+    while (device->busy()) device->run(10);
+
+    Image both(ready.w * 2 + SPACE, ready.h);
+    both.blit(ready, 0, 0);
+    both.blit(typing, ready.w + SPACE, 0);
+    WritePng(out + "m5paper.png", both);
+    printf("M5Paper: %d e-paper refreshes for one prompt\n", M5.Display.refreshes);
+}
+
 int main(int argc, char** argv) {
     std::string out = argc > 1 ? argv[1] : ".";
     if (out.back() != '/' && out.back() != '\\') out += '/';
     RecordDemo(out);
     RecordStick(out);
+    RecordPaper(out);
     return 0;
 }

@@ -25,6 +25,6 @@ constexpr uint32_t AckTimeoutMs = 3000;
 // The bridge publishes its state every 250 ms. Without one for this long, it is offline.
 constexpr uint32_t HeartbeatTimeoutMs = 2500;
 constexpr uint32_t MqttRetryMs = 3000;
-// Screen brightness, 0..255.
+// Screen brightness for LCD boards, 0..255. Ignored on e-paper (M5Paper).
 constexpr uint8_t Brightness = 128;
 }

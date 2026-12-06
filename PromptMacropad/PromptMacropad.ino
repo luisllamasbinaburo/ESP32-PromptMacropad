@@ -3,8 +3,8 @@ Copyright (c) 2026 Luis Llamas
 (www.luisllamas.es)
 
 Prompt Macropad: a wireless pad of prompts for your AI assistant. Press one on an
-M5StickC Plus or an M5Stack Core2 and the PC bridge (pc/MacropadBridge) types it
-where your cursor is. Enter is never pressed.
+M5Stack Core2, an M5Paper or an M5StickC Plus and the PC bridge (pc/MacropadBridge)
+types it where your cursor is. Enter is never pressed.
 
 The prompt travels over WiFi and MQTT; the bridge acknowledges it and reports the
 typing progress in its state, published every 250 ms. See docs/protocol.md.
@@ -154,7 +154,7 @@ void setup() {
     auto cfg = M5.config();
     M5.begin(cfg);
     Serial.begin(115200);
-    M5.Display.setBrightness(Config::Brightness);
+    if (!M5.Display.isEPD()) M5.Display.setBrightness(Config::Brightness);
     View.begin(Prompts, PromptCount);
     View.update(Pad.status(), LinkState::NoWifi, -1, 0, 0);
 

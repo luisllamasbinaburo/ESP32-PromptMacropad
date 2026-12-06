@@ -1,6 +1,6 @@
 # ESP32 Prompt Macropad
 
-A wireless pad of prompts for your AI assistant. Press one on an M5Stack **Core2** or an **M5StickC Plus** and a small bridge on your PC types it where your cursor is, ready for you to review and send.
+A wireless pad of prompts for your AI assistant. Press one on an M5Stack **Core2**, an **M5Paper** or an **M5StickC Plus** and a small bridge on your PC types it where your cursor is, ready for you to review and send.
 
 <p align="center">
   <img src="docs/images/demo.gif" alt="A Core2 with four prompt buttons next to a chat window, joined by a dashed WiFi arrow. The screen goes from No PC to Ready when the bridge starts; tapping Review diff makes the bridge type the prompt into the chat box while a progress bar fills on the button; the user sends it, then Explain code is typed" width="820">
@@ -8,7 +8,7 @@ A wireless pad of prompts for your AI assistant. Press one on an M5Stack **Core2
 
 <p align="center">
   <img alt="Platform: ESP32" src="https://img.shields.io/badge/platform-ESP32-E7352C">
-  <img alt="Devices: M5StickC Plus, M5Stack Core2" src="https://img.shields.io/badge/devices-M5StickC%20Plus%20%7C%20Core2-FF6A13">
+  <img alt="Devices: M5Stack Core2, M5Paper, M5StickC Plus" src="https://img.shields.io/badge/devices-Core2%20%7C%20M5Paper%20%7C%20M5StickC%20Plus-FF6A13">
   <img alt="Framework: Arduino" src="https://img.shields.io/badge/framework-Arduino-00979D">
   <img alt="PC: .NET 8" src="https://img.shields.io/badge/PC-.NET%208-512BD4">
   <img alt="Protocol: MQTT" src="https://img.shields.io/badge/protocol-MQTT-660066">
@@ -26,12 +26,13 @@ It follows the same design as [ESP32-ApproveButton](https://github.com/luisllama
 - **Any language, any layout**: prompts are UTF-8 and typed as Unicode characters, so `revisión`, `ñ` or `€` work whatever keyboard layout the PC uses.
 - **Never sends anything**: no Enter, no line breaks (the bridge refuses them). You review the text and send it yourself.
 - **Safe typing**: one press types one prompt, once. A held button never repeats it, presses while busy are ignored, a lost connection never replays a prompt later, and typing stops if you move the focus to another window.
-- **Live feedback**: status in the header (*No WiFi*, *No PC*, *Ready*, *Typing...*) and a progress bar on the button being typed.
-- **Two devices**: a 2x2 touch grid with a preview of each prompt on the Core2; a list driven with buttons A and B on the M5StickC Plus.
+- **Live feedback**: status in the header (*No WiFi*, *No PC*, *Ready*, *Typing...*) and a progress bar on the button being typed (on the M5Paper, the card turns black instead).
+- **Three devices**: a 2x2 touch grid with a preview of each prompt on the Core2; a column of cards with each prompt in full on the M5Paper e-paper, refreshed only when the status changes (never per character); a list driven with buttons A and B on the M5StickC Plus.
 - **Tested logic**: 17 native scenarios for the controller, 41 checks for the bridge, an end-to-end test with a real Mosquitto broker, and a PC simulator that draws the images of this README with the real screen code.
 
 <p align="center">
-  <img src="docs/images/stickc-plus.png" alt="Three M5StickC Plus screens with four prompt labels: No PC with a grey dot; Ready, with Write tests outlined while button B is pressed; and Typing..., with Explain code filled in orange and a progress bar at 45 percent" width="560">
+  <img src="docs/images/m5paper.png" alt="Two M5Paper e-paper screens with four cards showing the label and the full text of each prompt: Ready, and Typing... with the Write tests card in black" width="520">
+  <img src="docs/images/stickc-plus.png" alt="Three M5StickC Plus screens with four prompt labels: No PC with a grey dot; Ready, with Write tests outlined while button B is pressed; and Typing..., with Explain code filled in orange and a progress bar at 45 percent" width="400">
 </p>
 
 ## How it works
@@ -40,7 +41,7 @@ It follows the same design as [ESP32-ApproveButton](https://github.com/luisllama
   <img src="docs/images/how-it-works.svg" alt="Macropad, then MQTT broker over WiFi, then the PC bridge, then the focused window. The prompt goes right with its text, boot ID and seq; the state comes back every 250 ms. Enter is never pressed." width="860">
 </p>
 
-1. **Input** (`PadView`): on the Core2 each finger marks the button under it as *down*; on the M5StickC Plus button B moves the selection and button A presses the selected prompt.
+1. **Input** (`PadView`): on the Core2 and the M5Paper each finger marks the button under it as *down*; on the M5StickC Plus button B moves the selection and button A presses the selected prompt.
 2. **Controller** (`MacroPad`): a debouncer per button turns those samples into one clean press. A button must be released before it can fire again, so a finger resting on the screen at power-up or when the bridge comes back does nothing. Only one prompt is in flight at a time.
 3. **Send**: the prompt text (from `Prompts.h`) is published on `PromptMacropad/Device1/prompt` with a random boot ID and a sequence number. It is never resent on its own: if the bridge does not acknowledge it within 3 s, the screen says *No answer* and you press again.
 4. **Bridge**: it ignores retained, foreign and repeated messages, refuses line breaks and control characters, and types the text with `SendInput` into the window that had the focus when it arrived. Every 250 ms it publishes its state with the answer for that prompt (`typing`, `typed`, `rejected` or `cancelled`) and the progress, which the pad shows.
@@ -51,8 +52,9 @@ The full protocol is in [docs/protocol.md](docs/protocol.md).
 
 | Device | Input | Status |
 |---|---|---|
-| M5Stack Core2 | Tap a button on the touch screen | 🟡 compiles, not tested on hardware |
-| M5StickC Plus | Button B selects, button A sends | 🟡 compiles, not tested on hardware |
+| M5Stack Core2 | Tap a button on the touch screen | 🟡 not tested on hardware |
+| M5Paper | Tap a card on the e-paper touch screen | 🟡 not tested on hardware |
+| M5StickC Plus | Button B selects, button A sends | 🟡 not tested on hardware |
 
 The firmware uses [M5Unified](https://github.com/m5stack/M5Unified), so other M5Stack devices with a screen should work too, but they are not compiled or tested. Nothing to wire.
 
@@ -64,11 +66,11 @@ On the PC you need **Windows** (the bridge types with `SendInput`), the **.NET 8
 
 | Device | Action | Result |
 |---|---|---|
-| Core2 | Tap a button | Sends its prompt to the bridge |
+| Core2, M5Paper | Tap a button | Sends its prompt to the bridge |
 | M5StickC Plus | Button B (side) | Selects the next prompt |
 | M5StickC Plus | Button A (front, under the screen) | Sends the selected prompt |
-| Both | Keep the button down | Sends it once; release and press again to repeat |
-| Both | Press while a prompt is being typed | Ignored |
+| All | Keep the button down | Sends it once; release and press again to repeat |
+| All | Press while a prompt is being typed | Ignored |
 | PC | Move the focus to another window while typing | Typing stops: *Cancelled* |
 
 The header shows the status: **No WiFi**, **No broker**, **No PC** (no state from the bridge for 2.5 s), **Starting**, **Ready**, **Sending**, **Typing...**, **Bad prompt** (the text in `Prompts.h` cannot be sent), **Send failed**, **No answer**, **PC refused** (the bridge rejected it: busy, invalid text or no focused window; see its console) or **Cancelled**.
@@ -94,7 +96,7 @@ The ESP32 must reach the broker on TCP port 1883: on Windows, allow that port in
 1. Install the **esp32** boards by Espressif Systems, version **4.0.0** or later (*Tools → Board → Boards Manager*). If it is not listed, add `https://espressif.github.io/arduino-esp32/package_esp32_index.json` to *File → Preferences → Additional boards manager URLs*.
 2. Install from the Library Manager: **M5Unified** **0.3.1** or later (it installs **M5GFX** too), **PubSubClient** **2.8** and **ArduinoJson** **6.19** or later (7.x works too).
 3. Copy `PromptMacropad/secrets.example.h` to `PromptMacropad/secrets.h` and fill in your WiFi, the broker IP and the password of the `macropad` user.
-4. Open [`PromptMacropad/PromptMacropad.ino`](PromptMacropad/PromptMacropad.ino), select the board in *Tools → Board → M5Stack*: **M5Core2** or **M5StickCPlus**, and upload.
+4. Open [`PromptMacropad/PromptMacropad.ino`](PromptMacropad/PromptMacropad.ino), select the board in *Tools → Board → M5Stack*: **M5Core2**, **M5Paper** or **M5StickCPlus**, and upload.
 
 The sketch stops with a clear `#error` if `secrets.h` is missing. Status changes appear on the serial console at 115200 baud; the prompt text is never printed.
 
@@ -102,6 +104,7 @@ Command line:
 
 ```bash
 arduino-cli compile -b esp32:esp32:m5stack_core2 PromptMacropad
+arduino-cli compile -b esp32:esp32:m5stack_paper PromptMacropad
 arduino-cli compile -b esp32:esp32:m5stack_stickc_plus PromptMacropad
 ```
 
@@ -160,7 +163,7 @@ The rest is in [`PromptMacropad/Config.h`](PromptMacropad/Config.h):
 | `ConnectDelayMs` | `700` | Wait after the bridge appears before accepting presses |
 | `AckTimeoutMs` | `3000` | Give up on a prompt the bridge did not acknowledge |
 | `HeartbeatTimeoutMs` | `2500` | Without a state message for this long, the bridge is offline |
-| `Brightness` | `128` | Screen brightness, 0..255 |
+| `Brightness` | `128` | LCD brightness, 0..255 (ignored on the M5Paper) |
 
 ## Tests
 
@@ -187,7 +190,7 @@ python tests/integration.py --mosquitto 'C:\Program Files\mosquitto\mosquitto.ex
 bash tools/simulator/make_images.sh
 ```
 
-It writes `docs/images/demo.gif` and `stickc-plus.png`. See [its README](tools/simulator/README.md).
+It writes `docs/images/demo.gif`, `m5paper.png` and `stickc-plus.png`. See [its README](tools/simulator/README.md).
 
 ## Project structure
 

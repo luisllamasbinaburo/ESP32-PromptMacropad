@@ -11,15 +11,22 @@ Licensed under the MIT License. See LICENSE.
 
 namespace {
 
+struct Theme {
+    uint16_t background, card, text, muted, onAccent, onAccentMuted, track, outline;
+};
+
 constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
     return uint16_t(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
 
-// Dark theme with one accent per button
-constexpr uint16_t Background = rgb(16, 20, 26), Card = rgb(34, 40, 51), Text = rgb(240, 244, 248),
-                   Muted = rgb(150, 160, 175), OnAccent = rgb(255, 255, 255),
-                   OnAccentMuted = rgb(225, 232, 240), Track = rgb(16, 20, 26),
-                   Outline = rgb(240, 244, 248);
+// Dark theme with one accent per button on the LCD; plain black and white on
+// e-paper, where greys would need the slow refresh modes.
+constexpr Theme LcdTheme = {rgb(16, 20, 26), rgb(34, 40, 51), rgb(240, 244, 248),
+                            rgb(150, 160, 175), rgb(255, 255, 255), rgb(225, 232, 240),
+                            rgb(16, 20, 26), rgb(240, 244, 248)};
+constexpr Theme EpdTheme = {rgb(255, 255, 255), rgb(255, 255, 255), rgb(0, 0, 0),
+                            rgb(0, 0, 0), rgb(255, 255, 255), rgb(255, 255, 255),
+                            rgb(255, 255, 255), rgb(0, 0, 0)};
 constexpr uint16_t Accents[] = {rgb(59, 130, 246), rgb(22, 163, 74), rgb(217, 119, 6),
                                 rgb(219, 39, 119)};
 
@@ -60,6 +67,14 @@ void PadView::begin(const Prompt* prompts, size_t count) {
     prompts_ = prompts;
     count_ = count < MaxButtons ? count : MaxButtons;
     touch_ = M5.Touch.isEnabled();
+    epd_ = M5.Display.isEPD();
+    if (epd_) {
+        // Portrait: a column of cards shows each prompt in full.
+        if (M5.Display.width() > M5.Display.height()) M5.Display.setRotation(M5.Display.getRotation() ^ 1);
+        // Draw everything first and refresh once, in the fastest (1-bit) mode.
+        M5.Display.setAutoDisplay(false);
+        M5.Display.setEpdMode(epd_mode_t::epd_fastest);
+    }
     selected_ = 0;
     layout();
     drawn_ = false;
@@ -69,10 +84,11 @@ void PadView::layout() {
     width_ = M5.Display.width();
     height_ = M5.Display.height();
     narrow_ = width_ < 200;
-    header_ = narrow_ ? 26 : 30;
+    large_ = (width_ < height_ ? width_ : height_) >= 480;
+    header_ = large_ ? 72 : narrow_ ? 26 : 30;
     footer_ = touch_ ? 0 : 20;
-    pad_ = narrow_ ? 4 : 6;
-    radius_ = 8;
+    pad_ = large_ ? 16 : narrow_ ? 4 : 6;
+    radius_ = large_ ? 14 : 8;
 
     // Two columns on a landscape screen, one column on a portrait one.
     const int cols = width_ > height_ ? 2 : 1;
@@ -115,11 +131,13 @@ void PadView::update(PadStatus status, LinkState link, int active, uint32_t type
     const bool full = !drawn_;
     const bool headerChanged = full || status != status_ || link != link_;
     const bool buttonsChanged = full || active != active_ || selected != drawnSelected_;
-    if (!headerChanged && !buttonsChanged && active < 0) return;
+    const bool progress = !epd_ && active >= 0;
+    if (!headerChanged && !buttonsChanged && !progress) return;
 
+    const Theme& theme = epd_ ? EpdTheme : LcdTheme;
     M5.Display.startWrite();
     if (full) {
-        M5.Display.fillScreen(Background);
+        M5.Display.fillScreen(theme.background);
         drawFooter();
     }
     if (buttonsChanged) {
@@ -130,8 +148,9 @@ void PadView::update(PadStatus status, LinkState link, int active, uint32_t type
         }
     }
     if (headerChanged) drawHeader(status, link);
-    if (active >= 0) drawProgress(size_t(active), typed, total);
+    if (progress) drawProgress(size_t(active), typed, total);
     M5.Display.endWrite();
+    if (epd_ && (headerChanged || buttonsChanged)) M5.Display.display();
 
     drawn_ = true;
     status_ = status;
@@ -141,66 +160,86 @@ void PadView::update(PadStatus status, LinkState link, int active, uint32_t type
 }
 
 void PadView::drawHeader(PadStatus status, LinkState link) {
-    M5.Display.fillRect(0, 0, width_, header_, Background);
+    const Theme& theme = epd_ ? EpdTheme : LcdTheme;
+    M5.Display.fillRect(0, 0, width_, header_, theme.background);
 
-    // The title only fits on the wide screen
+    // The title only fits on the wider screens
     if (!narrow_) {
-        M5.Display.setFont(&fonts::FreeSansBold9pt7b);
-        M5.Display.setTextColor(Text);
+        M5.Display.setFont(large_ ? &fonts::FreeSansBold18pt7b : &fonts::FreeSansBold9pt7b);
+        M5.Display.setTextColor(theme.text);
         M5.Display.setTextDatum(textdatum_t::middle_left);
         M5.Display.drawString("Prompt Macropad", pad_, header_ / 2);
     }
 
-    // Status: a coloured dot and a word, on the right (centred on the narrow screen)
-    M5.Display.setFont(&fonts::FreeSans9pt7b);
+    // Status: a dot and a word, on the right (centred on the narrow screen).
+    // On e-paper the dot is filled when ready or busy, hollow otherwise.
+    M5.Display.setFont(large_ ? &fonts::FreeSans12pt7b : &fonts::FreeSans9pt7b);
     const char* text = statusText(status, link);
-    const int dot = 5;
+    const int dot = large_ ? 9 : 5, gap = large_ ? 12 : 6;
     const int textW = M5.Display.textWidth(text);
-    const int textX = narrow_ ? (width_ - textW + 2 * dot + 6) / 2 : width_ - pad_ - textW;
-    M5.Display.fillCircle(textX - dot - 6, header_ / 2, dot, statusColor(status));
-    M5.Display.setTextColor(Muted);
+    const int textX = narrow_ ? (width_ - textW + 2 * dot + gap) / 2 : width_ - pad_ - textW;
+    const int dotX = textX - dot - gap;
+    if (epd_) {
+        if (status == PadStatus::Ready || status == PadStatus::Sending || status == PadStatus::Typing)
+            M5.Display.fillCircle(dotX, header_ / 2, dot, theme.text);
+        else
+            M5.Display.drawCircle(dotX, header_ / 2, dot, theme.text);
+    } else {
+        M5.Display.fillCircle(dotX, header_ / 2, dot, statusColor(status));
+    }
+    M5.Display.setTextColor(epd_ ? theme.text : theme.muted);
     M5.Display.setTextDatum(textdatum_t::middle_left);
     M5.Display.drawString(text, textX, header_ / 2);
 }
 
 void PadView::drawFooter() {
     if (!footer_) return;
-    M5.Display.fillRect(0, height_ - footer_, width_, footer_, Background);
+    const Theme& theme = epd_ ? EpdTheme : LcdTheme;
+    M5.Display.fillRect(0, height_ - footer_, width_, footer_, theme.background);
     M5.Display.setFont(&fonts::FreeSans9pt7b);
-    M5.Display.setTextColor(Muted);
+    M5.Display.setTextColor(theme.muted);
     M5.Display.setTextDatum(textdatum_t::middle_center);
     M5.Display.drawString("B next  A send", width_ / 2, height_ - footer_ / 2 - 1);
 }
 
 void PadView::drawButton(size_t index, bool active) {
+    const Theme& theme = epd_ ? EpdTheme : LcdTheme;
     const Rect& r = buttons_[index];
     const uint16_t accent = Accents[index % (sizeof(Accents) / sizeof(Accents[0]))];
     const bool selected = !touch_ && int(index) == selected_;
-    const int inner = 8;
+    const int inner = large_ ? 18 : 8;
 
-    M5.Display.fillRect(r.x, r.y, r.w, r.h, Background);
-    if (selected && !active) {
-        // A white outline around the selected button
-        M5.Display.fillRoundRect(r.x, r.y, r.w, r.h, radius_, Outline);
-        M5.Display.fillRoundRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, radius_ - 2, Card);
+    M5.Display.fillRect(r.x, r.y, r.w, r.h, theme.background);
+    if (epd_) {
+        // Black card while sending or typing; white card with a thick border otherwise.
+        M5.Display.fillRoundRect(r.x, r.y, r.w, r.h, radius_, theme.text);
+        if (!active) M5.Display.fillRoundRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6, radius_ - 3, theme.card);
     } else {
-        M5.Display.fillRoundRect(r.x, r.y, r.w, r.h, radius_, active ? accent : Card);
+        if (selected && !active) {
+            // A white outline around the selected button
+            M5.Display.fillRoundRect(r.x, r.y, r.w, r.h, radius_, theme.outline);
+            M5.Display.fillRoundRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, radius_ - 2, theme.card);
+        } else {
+            M5.Display.fillRoundRect(r.x, r.y, r.w, r.h, radius_, active ? accent : theme.card);
+        }
+        if (!active) {
+            const int o = selected ? 2 : 0;
+            M5.Display.fillRoundRect(r.x + o, r.y + o, inner / 2 + 2, r.h - 2 * o, radius_ / 2, accent);
+        }
     }
-    if (!active) M5.Display.fillRoundRect(r.x + (selected ? 2 : 0), r.y + (selected ? 2 : 0),
-                                          inner / 2 + 2, r.h - (selected ? 4 : 0), radius_ / 2, accent);
 
-    const uint16_t textColor = active ? OnAccent : Text;
-    const uint16_t mutedColor = active ? OnAccentMuted : Muted;
-    const int left = r.x + inner + 2;
+    const uint16_t textColor = active ? theme.onAccent : theme.text;
+    const uint16_t mutedColor = active ? theme.onAccentMuted : theme.muted;
+    const int left = r.x + inner + (epd_ ? 4 : 2);
     const int maxWidth = r.w - (left - r.x) - inner;
 
-    M5.Display.setFont(&fonts::FreeSansBold9pt7b);
+    M5.Display.setFont(large_ ? &fonts::FreeSansBold18pt7b : &fonts::FreeSansBold9pt7b);
     M5.Display.setTextColor(textColor);
+    progressWidth_ = -1;
     if (narrow_) {
         // Label only, centred vertically
         M5.Display.setTextDatum(textdatum_t::middle_left);
         M5.Display.drawString(prompts_[index].label, left, r.y + r.h / 2 - (active ? 3 : 0));
-        progressWidth_ = -1;
         return;
     }
     M5.Display.setTextDatum(textdatum_t::top_left);
@@ -208,25 +247,24 @@ void PadView::drawButton(size_t index, bool active) {
     M5.Display.drawString(prompts_[index].label, left, labelY);
 
     // Preview of the prompt under the label, as many lines as fit.
-    M5.Display.setFont(&fonts::FreeSans9pt7b);
+    M5.Display.setFont(large_ ? &fonts::FreeSans12pt7b : &fonts::FreeSans9pt7b);
     M5.Display.setTextColor(mutedColor);
-    const int lineHeight = M5.Display.fontHeight() + 1;
-    const int textY = labelY + 24;
-    const int bottom = r.y + r.h - inner - 6;
+    const int lineHeight = M5.Display.fontHeight() + (large_ ? 6 : 1);
+    const int textY = labelY + (large_ ? 48 : 24);
+    const int bottom = r.y + r.h - inner - (epd_ ? 0 : (large_ ? 14 : 6));
     const int lines = (bottom - textY) / lineHeight;
     if (lines > 0) drawWrapped(prompts_[index].text, left, textY, maxWidth, lines, lineHeight);
-    progressWidth_ = -1;
 }
 
 void PadView::drawProgress(size_t index, uint32_t typed, uint32_t total) {
     const Rect& r = buttons_[index];
-    const int inner = 8;
-    const int barW = r.w - 2 * inner, barH = 4;
+    const int inner = large_ ? 18 : 8;
+    const int barW = r.w - 2 * inner, barH = large_ ? 8 : 4;
     const int fill = total ? int(int64_t(barW) * int64_t(typed < total ? typed : total) / int64_t(total)) : 0;
     if (fill == progressWidth_) return;
     const int y = r.y + r.h - inner / 2 - barH - 2;
-    M5.Display.fillRect(r.x + inner, y, barW, barH, Track);
-    M5.Display.fillRect(r.x + inner, y, fill, barH, OnAccent);
+    M5.Display.fillRect(r.x + inner, y, barW, barH, LcdTheme.track);
+    M5.Display.fillRect(r.x + inner, y, fill, barH, LcdTheme.onAccent);
     progressWidth_ = fill;
 }
 
