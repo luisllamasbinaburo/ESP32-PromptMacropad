@@ -9,14 +9,15 @@ Licensed under the MIT License. See LICENSE.
 #include <stddef.h>
 
 struct Prompt {
-    const char* label;  // shown big on the button
-    const char* text;   // typed on the computer
+    const char* label;  // shown on the button
+    const char* text;   // typed on the computer by the PC bridge
 };
 
-// Printable ASCII only (32..126): no accents, tabs or line breaks. USB HID sends
-// key presses, not Unicode, so anything else is rejected before typing starts.
-// Up to 2048 characters each. Enter is never pressed: you send the prompt yourself.
-// Add or remove entries freely; the screen lays out one button per prompt.
+// The text travels as UTF-8 and the bridge types it as Unicode, so accents and
+// other languages work whatever the keyboard layout. No tabs or line breaks:
+// Enter is never pressed, you send the prompt yourself. Up to 2048 bytes each.
+// The screen fonts only have ASCII, so keep the labels in plain ASCII.
+// Add or remove entries freely (up to 8); the screen lays out one button per prompt.
 constexpr Prompt Prompts[] = {
     {"Review diff",
      "Review this diff. Look for bugs, regressions and edge cases. "

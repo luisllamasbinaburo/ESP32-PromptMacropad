@@ -26,3 +26,15 @@ desktop.ini
 
 # Native tests
 tests/build/
+
+# .NET
+**/bin/
+**/obj/
+
+# Mosquitto passwords and data
+broker/passwords
+broker/data/
+broker/log/
+
+# Python
+__pycache__/

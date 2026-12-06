@@ -1,0 +1,7 @@
+user macropad-pc
+topic write PromptMacropad/Device1/state
+topic read PromptMacropad/Device1/prompt
+
+user macropad
+topic read PromptMacropad/Device1/state
+topic write PromptMacropad/Device1/prompt

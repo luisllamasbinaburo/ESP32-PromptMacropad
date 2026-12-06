@@ -1,11 +1,10 @@
 // Just enough of M5Unified / M5GFX to run PadView on a PC.
 //
-// - The display is an RGB565 framebuffer whose size and type (LCD or e-paper) the
-//   simulator chooses. On e-paper, drawing goes to a buffer and only display()
-//   makes it visible, in black and white, like epd_fastest on the device.
+// - The display is an RGB565 framebuffer whose size the simulator chooses.
 // - Text uses the real FreeSans fonts of M5GFX, read from the installed library
 //   (see CMakeLists.txt), with the same metrics as LovyanGFX.
-// - Touch reports the fingers that the simulator's script puts on the screen.
+// - Touch reports the finger that the simulator's script puts on the screen, and
+//   buttons A and B are pressed by the script too.
 #pragma once
 
 #include "Arduino.h"
@@ -31,9 +30,7 @@ struct GFXfont {
 
 namespace fonts {
 #include "lgfx/Fonts/GFXFF/FreeSans9pt7b.h"
-#include "lgfx/Fonts/GFXFF/FreeSans12pt7b.h"
 #include "lgfx/Fonts/GFXFF/FreeSansBold9pt7b.h"
-#include "lgfx/Fonts/GFXFF/FreeSansBold18pt7b.h"
 }
 
 enum class textdatum_t : uint8_t {
@@ -41,8 +38,6 @@ enum class textdatum_t : uint8_t {
     middle_left = 4, middle_center = 5, middle_right = 6,
     bottom_left = 8, bottom_center = 9, bottom_right = 10,
 };
-
-enum class epd_mode_t : uint8_t { epd_quality = 1, epd_text = 2, epd_fast = 3, epd_fastest = 4 };
 
 class SimGfx {
 public:
@@ -153,30 +148,12 @@ private:
 class SimDisplay : public SimGfx {
 public:
     // Chosen by the simulator before M5.begin()
-    void setPanel(int32_t w, int32_t h, bool epd) { panelW_ = w; panelH_ = h; epd_ = epd; }
-
-    bool isEPD() const { return epd_; }
+    void setPanel(int32_t w, int32_t h) { panelW_ = w; panelH_ = h; }
     void setBrightness(uint8_t) {}
-    void setEpdMode(epd_mode_t) {}
-    void setAutoDisplay(bool on) { auto_ = on; }
-    void display() { if (epd_) { shown_ = px; ++refreshes; } }
-    int refreshes = 0;
-
-    // What the eye sees: the framebuffer on an LCD, the last refresh (black and white) on e-paper.
-    uint16_t visiblePixel(int32_t x, int32_t y) const {
-        if (!epd_) return readPixel(x, y);
-        if (shown_.empty()) return 0xFFFF;
-        const uint16_t c = shown_[size_t(y) * w_ + x];
-        const int luma = ((c >> 11) * 255 / 31) * 3 + (((c >> 5) & 63) * 255 / 63) * 6 + ((c & 31) * 255 / 31);
-        return luma >= 128 * 10 ? 0xFFFF : 0x0000;
-    }
-
     void begin() { resize(panelW_, panelH_); }
 
 private:
     int32_t panelW_ = 320, panelH_ = 240;
-    bool epd_ = false, auto_ = true;
-    std::vector<uint16_t> shown_;
 };
 
 struct SimTouchDetail {
@@ -186,9 +163,22 @@ struct SimTouchDetail {
 };
 
 struct SimTouch {
+    bool enabled = true;    // false: a device without touch (M5StickC Plus)
     SimTouchDetail finger;  // the script moves one finger
+    bool isEnabled() const { return enabled; }
     uint8_t getCount() const { return finger.pressed ? 1 : 0; }
     const SimTouchDetail& getDetail(size_t = 0) const { return finger; }
+};
+
+// A physical button: the script sets `pressed`; update() computes the edge, like M5Unified.
+struct SimButton {
+    bool pressed = false;
+    bool isPressed() const { return pressed; }
+    bool wasPressed() const { return was_; }
+    void update() { was_ = pressed && !prev_; prev_ = pressed; }
+
+private:
+    bool prev_ = false, was_ = false;
 };
 
 struct SimConfig {};
@@ -196,9 +186,10 @@ struct SimConfig {};
 struct SimM5 {
     SimDisplay Display;
     SimTouch Touch;
+    SimButton BtnA, BtnB;
     SimConfig config() { return {}; }
-    void begin(SimConfig = {}) { Display.begin(); }
-    void update() {}
+    void begin(SimConfig = {}) { Display.begin(); BtnA = {}; BtnB = {}; }
+    void update() { BtnA.update(); BtnB.update(); }
 };
 
 inline SimM5 M5;

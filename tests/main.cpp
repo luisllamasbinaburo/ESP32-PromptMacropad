@@ -1,27 +1,42 @@
+// Native tests of the MacroPad controller (no Arduino, no M5): a fake MQTT link plays the PC bridge.
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 #include "../PromptMacropad/MacroPad.h"
-#include "../PromptMacropad/Config.h"
 
 #define CHECK(condition) do { if (!(condition)) { \
     std::cerr << __func__ << ":" << __LINE__ << " failed: " #condition "\n"; \
     std::exit(1); } } while (false)
 
-struct FakeKeyboard {
-    bool online = true, writable = true, fail = false;
-    uint8_t unsupported = 0;
-    std::string typed;
-    int releases = 0;
-    bool connected() { return online; }
-    bool ready() { return writable; }
-    bool supports(uint8_t c) { return c != unsupported; }
-    bool write(uint8_t c) {
-        if (fail) return false;
-        typed += static_cast<char>(c);
+struct Sent { uint32_t seq; std::string label, text; };
+
+struct FakeLink {
+    bool up = true, bridgeBusy = false, publishOk = true;
+    std::vector<Sent> sent;
+    // What the bridge answers about one seq
+    uint32_t ackSeq = 0, ackTyped = 0, ackTotal = 0;
+    Ack ackResult = Ack::None;
+
+    bool online() const { return up; }
+    bool busy() const { return bridgeBusy; }
+    bool send(uint32_t seq, const Prompt& p) {
+        if (!publishOk) return false;
+        sent.push_back({seq, p.label, p.text});
         return true;
     }
-    void releaseAll() { ++releases; }
+    Ack ack(uint32_t seq, uint32_t& typed, uint32_t& total) const {
+        if (seq != ackSeq) return Ack::None;
+        typed = ackTyped;
+        total = ackTotal;
+        return ackResult;
+    }
+    void answer(Ack result, uint32_t typed = 0, uint32_t total = 0) {
+        ackSeq = sent.back().seq;
+        ackResult = result;
+        ackTyped = typed;
+        ackTotal = total;
+    }
 };
 
 constexpr Prompt TestPrompts[] = {
@@ -29,157 +44,285 @@ constexpr Prompt TestPrompts[] = {
     {"Explain", "Explain this code."}, {"Refactor", "Refactor this code."}
 };
 
+constexpr uint32_t Debounce = 35, ConnectDelay = 100, AckTimeout = 3000;
+
 struct Rig {
-    FakeKeyboard keyboard;
-    MacroPad<FakeKeyboard, 4> pad;
+    FakeLink link;
+    MacroPad<FakeLink, 4> pad;
     bool down[4] = {};
-    uint32_t now = 0;
-    explicit Rig(const Prompt (&prompts)[4] = TestPrompts)
-        : pad(keyboard, prompts, 35, 100, 8) {}
+    uint32_t now;
+    explicit Rig(const Prompt (&prompts)[4] = TestPrompts, uint32_t start = 0)
+        : pad(link, prompts, Debounce, ConnectDelay, AckTimeout), now(start) {}
     void tick(uint32_t count = 1) {
         for (uint32_t i = 0; i < count; ++i) pad.update(down, now++);
     }
     void boot() { tick(160); CHECK(pad.status() == PadStatus::Ready); }
-    void press(size_t key) { down[key] = true; tick(36); }
-    void release(size_t key) { down[key] = false; tick(36); }
+    void press(size_t key) { down[key] = true; tick(Debounce + 1); }
+    void release(size_t key) { down[key] = false; tick(Debounce + 1); }
+    void tap(size_t key) { press(key); release(key); }
+    // The bridge takes the prompt, types it and finishes
+    void typeAll() {
+        link.answer(Ack::Typing, 0, 10);
+        tick();
+        link.answer(Ack::Typed, 10, 10);
+        tick();
+    }
 };
 
+using Pad = MacroPad<FakeLink, 4>;
+
 void realPrompts() {
-    for (const Prompt& prompt : Prompts)
-        CHECK((MacroPad<FakeKeyboard, 4>::validText(prompt.text)));
+    for (const Prompt& prompt : Prompts) CHECK(Pad::validText(prompt.text));
     Rig r(Prompts);
     r.boot();
     for (size_t key = 0; key < 4; ++key) {
-        r.keyboard.typed.clear();
-        r.press(key);
-        r.tick(2500);
-        CHECK(r.keyboard.typed == Prompts[key].text);
-        CHECK(r.keyboard.typed.find('\n') == std::string::npos);
-        r.release(key);
+        r.tap(key);
+        CHECK(r.pad.status() == PadStatus::Sending);
+        CHECK(r.link.sent.back().text == Prompts[key].text);
+        CHECK(r.link.sent.back().label == Prompts[key].label);
+        CHECK(r.link.sent.back().seq == key + 1);  // a new seq per press
+        r.typeAll();
+        CHECK(r.pad.status() == PadStatus::Ready);
     }
+    CHECK(r.link.sent.size() == 4);
 }
 
-void heldButtonAndSecondPress() {
-    Rig r; r.boot(); r.press(0); r.tick(1000);
-    CHECK(r.keyboard.typed == TestPrompts[0].text);
-    r.tick(1000); // Holding never repeats.
-    CHECK(r.keyboard.typed == TestPrompts[0].text);
-    r.release(0); r.press(0); r.tick(1000);
-    CHECK(r.keyboard.typed == std::string(TestPrompts[0].text) + TestPrompts[0].text);
-}
-
-void bounceDoesNotDuplicate() {
-    Rig r; r.boot();
-    for (int i = 0; i < 10; ++i) { r.down[0] = !r.down[0]; r.tick(3); }
-    CHECK(r.keyboard.typed.empty());
-    r.press(0); r.tick(300);
-    for (int i = 0; i < 10; ++i) { r.down[0] = !r.down[0]; r.tick(3); }
-    r.tick(300);
-    CHECK(r.keyboard.typed == TestPrompts[0].text);
-}
-
-void heldAtBoot() {
-    Rig r; r.down[0] = true; r.boot(); r.tick(500);
-    CHECK(r.keyboard.typed.empty());
-    r.release(0); r.press(0); r.tick(300);
-    CHECK(r.keyboard.typed == TestPrompts[0].text);
-}
-
-void busyPressIsDiscarded() {
-    Rig r; r.boot(); r.press(0); r.press(1); r.tick(500);
-    CHECK(r.keyboard.typed == TestPrompts[0].text);
-    r.release(1); r.press(1); r.tick(300);
-    CHECK(r.keyboard.typed == std::string(TestPrompts[0].text) + TestPrompts[1].text);
-}
-
-void simultaneousPressesChooseFirst() {
-    Rig r; r.boot();
-    r.down[0] = r.down[1] = r.down[2] = r.down[3] = true;
-    r.tick(1000);
-    CHECK(r.keyboard.typed == TestPrompts[0].text);
-}
-
-void offlineAndReconnect() {
-    Rig r; r.keyboard.online = false; r.tick(200); r.press(0); r.tick(500);
-    CHECK(r.keyboard.typed.empty());
-    r.keyboard.online = true; r.tick(500);
-    CHECK(r.keyboard.typed.empty()); // Held during reconnect is not replayed.
-    r.release(0); r.press(0); r.tick(32);
-    CHECK(!r.keyboard.typed.empty());
-    CHECK(r.keyboard.typed.size() < std::string(TestPrompts[0].text).size());
-    r.keyboard.online = false; r.tick();
-    CHECK(r.pad.status() == PadStatus::Disconnected);
-    const std::string partial = r.keyboard.typed;
-    r.keyboard.online = true; r.tick(1000);
-    CHECK(r.keyboard.typed == partial); // Partial macro was cancelled.
-    r.release(0); r.press(0); r.tick(500);
-    CHECK(r.keyboard.typed == partial + TestPrompts[0].text);
-}
-
-void busyUsbEndpointPauses() {
-    Rig r; r.boot(); r.keyboard.writable = false; r.press(2); r.tick(200);
-    CHECK(r.keyboard.typed.empty());
+void progressIsReported() {
+    Rig r;
+    r.boot();
+    r.tap(2);
+    CHECK(r.pad.activePrompt() == 2);
+    r.link.answer(Ack::Typing, 4, 18);
+    r.tick();
     CHECK(r.pad.status() == PadStatus::Typing);
-    r.keyboard.writable = true; r.tick(500);
-    CHECK(r.keyboard.typed == TestPrompts[2].text);
+    CHECK(r.pad.typed() == 4 && r.pad.total() == 18);
+    r.link.answer(Ack::Typed, 18, 18);
+    r.tick();
+    CHECK(r.pad.status() == PadStatus::Ready && r.pad.activePrompt() == -1);
 }
 
-void invalidTextNeverSendsPrefix() {
-    constexpr Prompt invalid[] = {
-        {"Newline", "prefix\nsubmit"}, {"UTF8", "revisi\xc3\xb3n"},
-        {"Tab", "prefix\t"}, {"Empty", ""}
-    };
-    Rig r(invalid); r.boot();
-    for (size_t i = 0; i < 4; ++i) {
-        r.press(i); r.tick(100);
-        CHECK(r.pad.status() == PadStatus::InvalidPrompt);
-        CHECK(r.keyboard.typed.empty());
-        r.release(i);
+void bounceIsIgnored() {
+    Rig r;
+    r.boot();
+    for (int i = 0; i < 5; ++i) {
+        r.down[0] = true; r.tick(5);
+        r.down[0] = false; r.tick(5);
     }
-    std::string maxText(2048, 'a');
-    CHECK((MacroPad<FakeKeyboard, 4>::validText(maxText.c_str())));
-    maxText += 'a';
-    CHECK((!MacroPad<FakeKeyboard, 4>::validText(maxText.c_str())));
-    CHECK((!MacroPad<FakeKeyboard, 4>::validText(nullptr)));
+    r.tick(100);
+    CHECK(r.link.sent.empty());
 }
 
-void failedWriteCancels() {
-    Rig r; r.boot(); r.press(3); r.keyboard.fail = true; r.tick(100);
-    CHECK(r.keyboard.typed.empty());
-    CHECK(r.pad.status() == PadStatus::WriteError);
-    CHECK(r.keyboard.releases >= 2);
-    r.keyboard.fail = false; r.tick(500);
-    CHECK(r.keyboard.typed.empty());
-    r.release(3); r.press(3); r.tick(500);
-    CHECK(r.keyboard.typed == TestPrompts[3].text);
+void heldButtonSendsOnce() {
+    Rig r;
+    r.boot();
+    r.press(1);
+    r.typeAll();
+    r.tick(5000);  // still held
+    CHECK(r.link.sent.size() == 1);
+    r.release(1);
+    r.tap(1);
+    CHECK(r.link.sent.size() == 2);
 }
 
-void unsupportedLayoutCharacterRejectsWholePrompt() {
-    Rig r; r.keyboard.unsupported = '.'; r.boot(); r.press(0); r.tick(300);
-    CHECK(r.keyboard.typed.empty());
+void heldAtBootNeedsRelease() {
+    Rig r;
+    r.down[0] = true;
+    r.tick(500);
+    CHECK(r.pad.status() == PadStatus::Ready);
+    CHECK(r.link.sent.empty());
+    r.release(0);
+    r.tap(0);
+    CHECK(r.link.sent.size() == 1);
+}
+
+void pressesWhileBusyAreDropped() {
+    Rig r;
+    r.boot();
+    r.tap(0);
+    r.tap(1);  // waiting for the ack
+    CHECK(r.link.sent.size() == 1);
+    r.link.answer(Ack::Typing, 1, 10);
+    r.tap(2);  // being typed
+    CHECK(r.link.sent.size() == 1);
+    r.link.answer(Ack::Typed, 10, 10);
+    r.tick();
+    r.link.bridgeBusy = true;  // the bridge is typing something else
+    r.tap(3);
+    CHECK(r.link.sent.size() == 1);
+    r.link.bridgeBusy = false;
+    r.tick(Debounce + 1);  // a released button arms again once the pad is free
+    r.tap(3);
+    CHECK(r.link.sent.size() == 2 && r.link.sent.back().label == "Refactor");
+}
+
+void pressHeldThroughBusyNeedsRelease() {
+    Rig r;
+    r.boot();
+    r.tap(0);
+    r.press(1);  // pressed while waiting
+    r.typeAll();
+    r.tick(200);
+    CHECK(r.link.sent.size() == 1);  // not sent when the pad becomes free
+    r.release(1);
+    r.tap(1);
+    CHECK(r.link.sent.size() == 2);
+}
+
+void simultaneousLowestWins() {
+    Rig r;
+    r.boot();
+    r.down[3] = r.down[1] = true;
+    r.tick(Debounce + 1);
+    CHECK(r.link.sent.size() == 1 && r.link.sent[0].label == "Tests");
+}
+
+void noAnswerTimesOut() {
+    Rig r;
+    r.boot();
+    r.tap(0);
+    r.tick(AckTimeout);
+    CHECK(r.pad.status() == PadStatus::NoAnswer);
+    r.tap(0);  // the pad is free again; nothing was resent on its own
+    CHECK(r.link.sent.size() == 2);
+}
+
+void typingDoesNotTimeOut() {
+    Rig r;
+    r.boot();
+    r.tap(0);
+    r.link.answer(Ack::Typing, 1, 2000);
+    r.tick(AckTimeout * 3);
+    CHECK(r.pad.status() == PadStatus::Typing);
+}
+
+void rejectedAndCancelled() {
+    Rig r;
+    r.boot();
+    r.tap(0);
+    r.link.answer(Ack::Rejected);
+    r.tick();
+    CHECK(r.pad.status() == PadStatus::Rejected);
+    r.tap(1);
+    r.link.answer(Ack::Typing, 3, 12);
+    r.tick();
+    r.link.answer(Ack::Cancelled, 5, 12);
+    r.tick();
+    CHECK(r.pad.status() == PadStatus::Cancelled);
+    r.tap(2);
+    CHECK(r.pad.status() == PadStatus::Sending && r.link.sent.size() == 3);
+}
+
+void staleAckIsIgnored() {
+    Rig r;
+    r.boot();
+    r.tap(0);
+    r.typeAll();
+    r.tap(1);
+    // The bridge still reports "typed" for the previous seq: that is not an answer to this one.
+    r.tick(10);
+    CHECK(r.pad.status() == PadStatus::Sending);
+}
+
+void offlineForgetsAndNeverResends() {
+    Rig r;
+    r.boot();
+    r.tap(0);
+    r.link.answer(Ack::Typing, 2, 17);
+    r.tick();
+    r.link.up = false;
+    r.tick();
+    CHECK(r.pad.status() == PadStatus::Offline && r.pad.activePrompt() == -1);
+    r.tap(1);  // offline: nothing to send to
+    r.link.up = true;
+    r.tick();
+    CHECK(r.pad.status() == PadStatus::Connecting);
+    r.tick(ConnectDelay);
+    CHECK(r.pad.status() == PadStatus::Ready);
+    CHECK(r.link.sent.size() == 1);
+    r.tap(1);
+    CHECK(r.link.sent.size() == 2 && r.link.sent.back().seq == 2);
+}
+
+void heldThroughReconnectNeedsRelease() {
+    Rig r;
+    r.boot();
+    r.link.up = false;
+    r.tick();
+    r.press(2);
+    r.link.up = true;
+    r.tick(500);
+    CHECK(r.link.sent.empty());
+    r.release(2);
+    r.tap(2);
+    CHECK(r.link.sent.size() == 1);
+}
+
+void failedPublishIsNotRetried() {
+    Rig r;
+    r.boot();
+    r.link.publishOk = false;
+    r.tap(0);
+    CHECK(r.pad.status() == PadStatus::SendFailed);
+    r.link.publishOk = true;
+    r.tick(5000);
+    CHECK(r.link.sent.empty());
+    r.tap(0);
+    CHECK(r.link.sent.size() == 1);
+}
+
+void invalidTextIsNotSent() {
+    CHECK(!Pad::validText(""));
+    CHECK(!Pad::validText(nullptr));
+    CHECK(!Pad::validText("line\nbreak"));
+    CHECK(!Pad::validText("tab\there"));
+    CHECK(!Pad::validText("del\x7f"));
+    CHECK(!Pad::validText("bad \xC3"));          // truncated sequence
+    CHECK(!Pad::validText("bad \xC3\x28"));      // wrong continuation
+    CHECK(!Pad::validText("overlong \xC0\xAF"));
+    CHECK(Pad::validText("Revisi\xC3\xB3n del c\xC3\xB3" "digo, \xE2\x82\xAC y \xF0\x9F\x98\x80"));
+    std::string longest(MaxPromptBytes, 'a'), tooLong(MaxPromptBytes + 1, 'a');
+    CHECK(Pad::validText(longest.c_str()));
+    CHECK(!Pad::validText(tooLong.c_str()));
+
+    static constexpr Prompt Bad[] = {{"A", "ok"}, {"B", "two\nlines"}, {"C", "ok"}, {"D", "ok"}};
+    Rig r(Bad);
+    r.boot();
+    r.tap(1);
     CHECK(r.pad.status() == PadStatus::InvalidPrompt);
+    CHECK(r.link.sent.empty());
+    r.tap(0);
+    CHECK(r.link.sent.size() == 1);
 }
 
-void typedCountTracksProgress() {
-    Rig r; r.boot(); CHECK(r.pad.typedCount() == 0);
-    r.press(1); r.tick(40);
-    CHECK(r.pad.activePrompt() == 1);
-    CHECK(r.pad.typedCount() == r.keyboard.typed.size());
-    CHECK(r.pad.typedCount() > 0);
-    r.tick(1000);
-    CHECK(r.pad.typedCount() == 0); // Idle again once the prompt is complete.
-    CHECK(r.pad.activePrompt() == -1);
-}
-
-void millisWraparound() {
-    Rig r; r.now = UINT32_MAX - 190; r.boot(); r.press(0); r.tick(300);
-    CHECK(r.keyboard.typed == TestPrompts[0].text);
+void millisOverflow() {
+    Rig r(TestPrompts, 0xFFFFFFFFu - 120);
+    r.boot();  // crosses zero
+    r.tap(0);
+    CHECK(r.link.sent.size() == 1);
+    r.tick(AckTimeout - 100);  // tap() already spent the release time after the send
+    CHECK(r.pad.status() == PadStatus::Sending);
+    r.tick(100);
+    CHECK(r.pad.status() == PadStatus::NoAnswer);
 }
 
 int main() {
-    realPrompts(); heldButtonAndSecondPress(); bounceDoesNotDuplicate(); heldAtBoot();
-    busyPressIsDiscarded(); simultaneousPressesChooseFirst(); offlineAndReconnect();
-    busyUsbEndpointPauses(); invalidTextNeverSendsPrefix(); failedWriteCancels(); millisWraparound();
-    unsupportedLayoutCharacterRejectsWholePrompt(); typedCountTracksProgress();
-    std::cout << "PASS: 13 scenarios, including real prompts, bounce, hold, reconnect, USB busy, invalid text, unsupported layout keys, typing progress and clock wrap.\n";
+    realPrompts();
+    progressIsReported();
+    bounceIsIgnored();
+    heldButtonSendsOnce();
+    heldAtBootNeedsRelease();
+    pressesWhileBusyAreDropped();
+    pressHeldThroughBusyNeedsRelease();
+    simultaneousLowestWins();
+    noAnswerTimesOut();
+    typingDoesNotTimeOut();
+    rejectedAndCancelled();
+    staleAckIsIgnored();
+    offlineForgetsAndNeverResends();
+    heldThroughReconnectNeedsRelease();
+    failedPublishIsNotRetried();
+    invalidTextIsNotSent();
+    millisOverflow();
+    std::cout << "All 17 MacroPad scenarios passed\n";
+    return 0;
 }

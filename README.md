@@ -1,105 +1,140 @@
 # ESP32 Prompt Macropad
 
-A touch screen full of prompts for your AI assistant. Tap one and the M5Stack **CoreS3** or **PaperS3** types it on your computer as a USB keyboard, ready for you to review and send.
+A wireless pad of prompts for your AI assistant. Press one on an M5Stack **Core2** or an **M5StickC Plus** and a small bridge on your PC types it where your cursor is, ready for you to review and send.
 
 <p align="center">
-  <img src="docs/images/demo.gif" alt="A CoreS3 with four prompt buttons next to a chat window: tapping Review diff types the prompt into the chat box key by key, the user sends it, then Explain code is typed" width="820">
+  <img src="docs/images/demo.gif" alt="A Core2 with four prompt buttons next to a chat window, joined by a dashed WiFi arrow. The screen goes from No PC to Ready when the bridge starts; tapping Review diff makes the bridge type the prompt into the chat box while a progress bar fills on the button; the user sends it, then Explain code is typed" width="820">
 </p>
 
 <p align="center">
-  <img alt="Platform: ESP32-S3" src="https://img.shields.io/badge/platform-ESP32--S3-E7352C">
-  <img alt="Device: M5Stack CoreS3" src="https://img.shields.io/badge/device-M5Stack%20CoreS3-555555">
-  <img alt="Device: M5Stack PaperS3" src="https://img.shields.io/badge/device-M5Stack%20PaperS3-555555">
+  <img alt="Platform: ESP32" src="https://img.shields.io/badge/platform-ESP32-E7352C">
+  <img alt="Devices: M5StickC Plus, M5Stack Core2" src="https://img.shields.io/badge/devices-M5StickC%20Plus%20%7C%20Core2-FF6A13">
   <img alt="Framework: Arduino" src="https://img.shields.io/badge/framework-Arduino-00979D">
+  <img alt="PC: .NET 8" src="https://img.shields.io/badge/PC-.NET%208-512BD4">
+  <img alt="Protocol: MQTT" src="https://img.shields.io/badge/protocol-MQTT-660066">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
 </p>
 
-When you work with a coding assistant you type the same requests again and again: *review this diff*, *write tests*, *explain this code*... This project puts them on a button. The ESP32-S3 shows up on the computer as a normal USB keyboard, so it works with any chat, IDE or terminal, on any operating system, with no app, driver, WiFi or API key. It only types: **Enter is never pressed**, so you can add context and decide when to send.
+When you work with a coding assistant you type the same requests again and again: *review this diff*, *write tests*, *explain this code*... This project puts them on a button, with no cable to the computer. The ESP32 sends the prompt over WiFi and MQTT; a .NET bridge on the PC checks it and types it into the window that has the focus, as Unicode characters, so accents and any keyboard layout work. It only types: **Enter is never pressed**, so you can add context and decide when to send.
+
+It follows the same design as [ESP32-ApproveButton](https://github.com/luisllamasbinaburo/ESP32-ApproveButton) (ESP32 + Mosquitto + .NET bridge), here with the data flowing from the button to the PC.
 
 ## Features
 
-- **One big button per prompt**, laid out automatically: a 2x2 grid on the landscape CoreS3, a column of cards on the portrait PaperS3 that shows each prompt in full.
-- **Works everywhere**: it is a USB HID keyboard, so the text goes wherever the cursor is.
-- **Never sends anything**: no Enter, no line breaks. You review the text and send it yourself.
-- **Safe typing**: a prompt is checked as a whole before the first key, a held finger never repeats it, taps during a prompt are ignored, and a USB disconnection cancels it instead of replaying it later.
-- **Live feedback**: status in the header and a progress bar on the button being typed (on e-paper, only the changes of state, to avoid a refresh per character).
-- **US or Spanish keyboard layout**, to match the one selected in your operating system.
-- **Tested logic**: the controller has no hardware dependencies and comes with 13 native test scenarios, and a PC simulator draws the images of this README with the real screen code.
+- **Wireless**: WiFi and MQTT to a bridge on the PC. Put the pad anywhere on your desk.
+- **Works in any app**: the text goes wherever the cursor is, like a keyboard: chat, IDE, terminal...
+- **Any language, any layout**: prompts are UTF-8 and typed as Unicode characters, so `revisión`, `ñ` or `€` work whatever keyboard layout the PC uses.
+- **Never sends anything**: no Enter, no line breaks (the bridge refuses them). You review the text and send it yourself.
+- **Safe typing**: one press types one prompt, once. A held button never repeats it, presses while busy are ignored, a lost connection never replays a prompt later, and typing stops if you move the focus to another window.
+- **Live feedback**: status in the header (*No WiFi*, *No PC*, *Ready*, *Typing...*) and a progress bar on the button being typed.
+- **Two devices**: a 2x2 touch grid with a preview of each prompt on the Core2; a list driven with buttons A and B on the M5StickC Plus.
+- **Tested logic**: 17 native scenarios for the controller, 41 checks for the bridge, an end-to-end test with a real Mosquitto broker, and a PC simulator that draws the images of this README with the real screen code.
 
 <p align="center">
-  <img src="docs/images/papers3.png" alt="The PaperS3 e-paper screen: four cards with the label and the full text of each prompt; on the right the Write tests card is black while it is being typed" width="600">
+  <img src="docs/images/stickc-plus.png" alt="Three M5StickC Plus screens with four prompt labels: No PC with a grey dot; Ready, with Write tests outlined while button B is pressed; and Typing..., with Explain code filled in orange and a progress bar at 45 percent" width="560">
 </p>
 
 ## How it works
 
 <p align="center">
-  <img src="docs/images/how-it-works.svg" alt="Touch screen, then MacroPad, then USB keyboard, then your PC. Enter is never pressed." width="860">
+  <img src="docs/images/how-it-works.svg" alt="Macropad, then MQTT broker over WiFi, then the PC bridge, then the focused window. The prompt goes right with its text, boot ID and seq; the state comes back every 250 ms. Enter is never pressed." width="860">
 </p>
 
-1. **Touch** (`PadView`): the screen is split into one rectangle per prompt. Every loop, each finger on the screen marks the button below it as *down*, the same signal a physical button would give.
-2. **Controller** (`MacroPad`): a debouncer per button turns those samples into one clean *tap*. A button must be released before it can fire again, so a finger resting on the screen at power-up or while USB reconnects does nothing. Only one prompt is typed at a time; if several buttons are tapped together, the first one wins.
-3. **Validation**: before the first key, the whole prompt must be 1..2048 printable ASCII characters that the selected layout can type. If not, nothing is typed. USB keyboards send keys, not Unicode, so accents or emoji cannot be typed this way.
-4. **Typing**: one character every 8 ms through the ESP32-S3 native USB (TinyUSB). If the USB endpoint is busy it waits; if the computer disconnects or sleeps, the prompt is cancelled and never resumed.
+1. **Input** (`PadView`): on the Core2 each finger marks the button under it as *down*; on the M5StickC Plus button B moves the selection and button A presses the selected prompt.
+2. **Controller** (`MacroPad`): a debouncer per button turns those samples into one clean press. A button must be released before it can fire again, so a finger resting on the screen at power-up or when the bridge comes back does nothing. Only one prompt is in flight at a time.
+3. **Send**: the prompt text (from `Prompts.h`) is published on `PromptMacropad/Device1/prompt` with a random boot ID and a sequence number. It is never resent on its own: if the bridge does not acknowledge it within 3 s, the screen says *No answer* and you press again.
+4. **Bridge**: it ignores retained, foreign and repeated messages, refuses line breaks and control characters, and types the text with `SendInput` into the window that had the focus when it arrived. Every 250 ms it publishes its state with the answer for that prompt (`typing`, `typed`, `rejected` or `cancelled`) and the progress, which the pad shows.
+
+The full protocol is in [docs/protocol.md](docs/protocol.md).
 
 ## Hardware
 
-Any board with an **ESP32-S3** and native USB can be a keyboard. The classic ESP32 cannot.
-
-| Device | Screen | Status |
+| Device | Input | Status |
 |---|---|---|
-| M5Stack CoreS3 | 320x240 LCD, touch | ✅ tested on hardware |
-| M5Stack PaperS3 | 540x960 e-paper, touch | ✅ tested on hardware |
-| M5StickC Plus, Core2, M5Paper | | ❌ classic ESP32, no native USB |
+| M5Stack Core2 | Tap a button on the touch screen | 🟡 compiles, not tested on hardware |
+| M5StickC Plus | Button B selects, button A sends | 🟡 compiles, not tested on hardware |
 
-Nothing else is needed: just the USB-C cable (a **data** cable) to the computer.
+The firmware uses [M5Unified](https://github.com/m5stack/M5Unified), so other M5Stack devices with a screen should work too, but they are not compiled or tested. Nothing to wire.
+
+On the PC you need **Windows** (the bridge types with `SendInput`), the **.NET 8 SDK** or later and an MQTT broker such as [Mosquitto](https://mosquitto.org/download/) on your LAN.
+
+> The first version of this project was a USB keyboard for the ESP32-S3 (M5Stack CoreS3 and PaperS3), with no bridge. It is in the git history, at the commit tagged `usb-hid`.
 
 ## Controls
 
-| Action | Result |
-|---|---|
-| Tap a button | Types its prompt where the cursor is |
-| Keep the finger down | Types it once; lift and tap again to repeat |
-| Tap while typing | Ignored |
-| Unplug or sleep the computer | Cancels the prompt being typed |
+| Device | Action | Result |
+|---|---|---|
+| Core2 | Tap a button | Sends its prompt to the bridge |
+| M5StickC Plus | Button B (side) | Selects the next prompt |
+| M5StickC Plus | Button A (front, under the screen) | Sends the selected prompt |
+| Both | Keep the button down | Sends it once; release and press again to repeat |
+| Both | Press while a prompt is being typed | Ignored |
+| PC | Move the focus to another window while typing | Typing stops: *Cancelled* |
 
-The header shows the status: **Connect USB**, **Starting**, **Ready**, **Typing...**, **Bad prompt** (the text cannot be typed with the selected layout) or **USB error**.
+The header shows the status: **No WiFi**, **No broker**, **No PC** (no state from the bridge for 2.5 s), **Starting**, **Ready**, **Sending**, **Typing...**, **Bad prompt** (the text in `Prompts.h` cannot be sent), **Send failed**, **No answer**, **PC refused** (the bridge rejected it: busy, invalid text or no focused window; see its console) or **Cancelled**.
 
 ## Getting started
 
-### Arduino IDE
+### 1. MQTT broker
+
+Install [Mosquitto](https://mosquitto.org/download/). The repository includes a configuration and an ACL for two users: the bridge (`macropad-pc`) can only publish the state and read prompts, and the pad (`macropad`) the other way round. From the repository root, with the Mosquitto tools in the PATH:
+
+```powershell
+mosquitto_passwd -c broker/passwords macropad-pc
+mosquitto_passwd broker/passwords macropad
+mosquitto -c broker/mosquitto.conf -v
+```
+
+Use a different password for each user. `-c` creates the file: use it only for the first user. `broker/passwords` is ignored by git. The configuration uses relative paths, so run the broker from the repository root.
+
+The ESP32 must reach the broker on TCP port 1883: on Windows, allow that port in the firewall for private networks. This is MQTT without TLS, meant for a trusted LAN. If you already have a broker, add the two users and the ACL of [`broker/acl`](broker/acl) to it.
+
+### 2. Firmware (Arduino IDE)
 
 1. Install the **esp32** boards by Espressif Systems, version **4.0.0** or later (*Tools → Board → Boards Manager*). If it is not listed, add `https://espressif.github.io/arduino-esp32/package_esp32_index.json` to *File → Preferences → Additional boards manager URLs*.
-2. Install **M5Unified** **0.3.1** or later from the Library Manager. It installs **M5GFX** 0.3.1 too.
-3. Open [`PromptMacropad/PromptMacropad.ino`](PromptMacropad/PromptMacropad.ino).
-4. Select the board and, on both, **USB Mode → USB-OTG (TinyUSB)** and **USB CDC On Boot → Enabled**:
+2. Install from the Library Manager: **M5Unified** **0.3.1** or later (it installs **M5GFX** too), **PubSubClient** **2.8** and **ArduinoJson** **6.19** or later (7.x works too).
+3. Copy `PromptMacropad/secrets.example.h` to `PromptMacropad/secrets.h` and fill in your WiFi, the broker IP and the password of the `macropad` user.
+4. Open [`PromptMacropad/PromptMacropad.ino`](PromptMacropad/PromptMacropad.ino), select the board in *Tools → Board → M5Stack*: **M5Core2** or **M5StickCPlus**, and upload.
 
-   | | CoreS3 | PaperS3 |
-   |---|---|---|
-   | *Tools → Board* | **M5CoreS3** | **ESP32S3 Dev Module** |
-   | Flash Size | (default) 16MB | **16MB (128Mb)** |
-   | Partition Scheme | (default) | **16M Flash (3MB APP/9.9MB FATFS)** |
-   | PSRAM | (default) | **OPI PSRAM** |
+The sketch stops with a clear `#error` if `secrets.h` is missing. Status changes appear on the serial console at 115200 baud; the prompt text is never printed.
 
-5. Upload. After that, the USB port is shared by the keyboard and a serial console (115200 baud) with status messages. If the board stops showing a port, put it in download mode (see the board's documentation) and upload again.
-
-The sketch stops with a clear `#error` if the board is not an ESP32-S3 or the USB mode is not TinyUSB.
-
-### Command line
+Command line:
 
 ```bash
-arduino-cli compile -b "esp32:esp32:m5stack_cores3:USBMode=default,CDCOnBoot=cdc" PromptMacropad
-arduino-cli compile -b "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB" PromptMacropad
+arduino-cli compile -b esp32:esp32:m5stack_core2 PromptMacropad
+arduino-cli compile -b esp32:esp32:m5stack_stickc_plus PromptMacropad
 ```
 
 Add `--upload -p <port>` to flash.
 
+### 3. PC bridge
+
+With the .NET 8 SDK (or later), from the repository root:
+
+```powershell
+$env:MACROPAD_MQTT_USER = 'macropad-pc'
+$env:MACROPAD_MQTT_PASSWORD = 'YOUR_PC_PASSWORD'
+dotnet run --project pc/MacropadBridge -- --broker 192.168.1.100
+```
+
+It prints every prompt it types, ignores or rejects (the label, never the text). Stop it with Ctrl+C; the pad then shows **No PC**.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--broker HOST` | `MACROPAD_BROKER` variable | MQTT broker (required) |
+| `--mqtt-port N` | `1883` | Broker port |
+| `--device ID` | `Device1` | Must match `MACROPAD_DEVICE` in the firmware and the topics of the ACL |
+| `--batch N` | `8` | Characters sent together |
+| `--pause MS` | `10` | Pause between batches; raise it if an app drops characters |
+| `--dry-run` | off | Print the prompts in the console instead of typing them (also on macOS/Linux) |
+
 ### Using it
 
-1. Plug it into the computer and wait for **Ready**.
+1. Start the broker and the bridge, power the pad and wait for **Ready**.
 2. Click the text box of your assistant (and select the code, or paste the diff, if the prompt needs it).
-3. Tap a prompt, read it and press Enter yourself.
+3. Press a prompt, read it and press Enter yourself.
 
-Keep the operating system layout equal to `SpanishKeyboard`, Caps Lock off, and do not hold modifier keys on your real keyboard while it types.
+Do not hold Ctrl, Alt, Shift or Windows while it types: the bridge waits for you to release them (up to 3 s), because they would turn the characters into shortcuts.
 
 ## Configuration
 
@@ -114,23 +149,22 @@ constexpr Prompt Prompts[] = {
 };
 ```
 
-The text must be printable ASCII: write `revision`, not `revisión`; no tabs or line breaks.
+The text can use any language (UTF-8), up to 2048 bytes, with no tabs or line breaks. Keep the labels in plain ASCII: the screen fonts have nothing else.
 
 The rest is in [`PromptMacropad/Config.h`](PromptMacropad/Config.h):
 
 | Constant | Default | Meaning |
 |---|---|---|
-| `DebounceMs` | `35` | How long a finger must stay on a button to count |
-| `ConnectDelayMs` | `700` | Wait after USB connects or wakes before accepting taps |
-| `CharacterDelayMs` | `8` | Time between keys; raise it if the computer drops characters |
-| `SpanishKeyboard` | `false` | `false`: US English layout, `true`: Spanish (Spain). Must match the OS |
-| `Brightness` | `128` | LCD brightness (CoreS3), 0..255 |
-
-Other layouts (for example Latin American Spanish) need their own table in the ESP32 core. The Spanish table cannot type `^`, `` ` `` and `~`, which need dead keys: a prompt that contains them is rejected as a whole.
+| `MACROPAD_DEVICE` | `"Device1"` | Device ID in the topics; change it in the bridge and the ACL too |
+| `DebounceMs` | `35` | How long a press must be stable to count |
+| `ConnectDelayMs` | `700` | Wait after the bridge appears before accepting presses |
+| `AckTimeoutMs` | `3000` | Give up on a prompt the bridge did not acknowledge |
+| `HeartbeatTimeoutMs` | `2500` | Without a state message for this long, the bridge is offline |
+| `Brightness` | `128` | Screen brightness, 0..255 |
 
 ## Tests
 
-The controller (`MacroPad.h`) has no Arduino dependencies. The native tests run it against a fake keyboard: the four real prompts, bounce, held finger, finger down at power-up, taps while typing, simultaneous taps, disconnection in the middle of a prompt, reconnection, busy USB endpoint, failed key report, invalid or unsupported characters, typing progress and `millis()` overflow.
+The controller (`MacroPad.h`) has no Arduino dependencies. The native tests run it against a fake link that plays the bridge: the real prompts, bounce, held button, button down at power-up and on reconnection, presses while busy, simultaneous presses, acknowledgement and progress, no answer, rejected and cancelled prompts, stale acknowledgements, disconnection while typing, failed publish, invalid UTF-8 or control characters, and `millis()` overflow.
 
 ```bash
 cmake -S tests -B tests/build
@@ -138,26 +172,37 @@ cmake --build tests/build --config Release
 ctest --test-dir tests/build -C Release --output-on-failure
 ```
 
+The bridge checks cover message validation, typing with a fake keyboard (focus change, held modifiers, busy, no window, surrogate pairs) and the state message. The integration test starts its own Mosquitto on loopback and the bridge in `--dry-run` mode, so it never types on your PC:
+
+```powershell
+dotnet run --project tests/BridgeChecks
+python tests/integration.py --mosquitto 'C:\Program Files\mosquitto\mosquitto.exe'
+```
+
 ## Simulator
 
-[`tools/simulator`](tools/simulator) compiles the real `MacroPad` and `PadView` on a PC against a fake M5Unified, taps the virtual screen and writes the images of this README. It needs CMake, a C++17 compiler and the M5GFX library installed (it reads the fonts from there). From the repository root:
+[`tools/simulator`](tools/simulator) compiles the real `MacroPad` and `PadView` on a PC against a fake M5Unified and a fake bridge, presses the virtual buttons and writes the images of this README. It needs CMake, a C++17 compiler and the M5GFX library installed (it reads the fonts from there). From the repository root:
 
 ```bash
 bash tools/simulator/make_images.sh
 ```
 
-It writes `docs/images/demo.gif` and `papers3.png`. See [its README](tools/simulator/README.md).
+It writes `docs/images/demo.gif` and `stickc-plus.png`. See [its README](tools/simulator/README.md).
 
 ## Project structure
 
 ```
 PromptMacropad/
-├── PromptMacropad.ino   # setup/loop, USB keyboard
+├── PromptMacropad.ino   # setup/loop, WiFi and MQTT
 ├── Prompts.h            # the prompts
-├── Config.h             # timings and keyboard layout
-├── MacroPad.h           # taps -> typed prompt (no hardware dependencies)
-└── PadView.h/.cpp       # touch layout and drawing (M5Unified)
-tests/                   # native tests of MacroPad
+├── Config.h             # device ID, topics and timings
+├── secrets.example.h    # copy to secrets.h: WiFi and broker
+├── MacroPad.h           # presses -> prompts in flight (no hardware dependencies)
+└── PadView.h/.cpp       # layout, drawing, touch and buttons (M5Unified)
+pc/MacropadBridge/       # .NET bridge: checks and types the prompts
+broker/                  # Mosquitto configuration and ACL
+docs/                    # protocol and images
+tests/                   # native tests, bridge checks and integration test
 tools/simulator/         # PC simulator that draws docs/images
 ```
 
