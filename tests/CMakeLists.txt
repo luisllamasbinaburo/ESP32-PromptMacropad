@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(prompt_macropad_tests LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_executable(macropad_tests main.cpp)
+enable_testing()
+add_test(NAME macropad_tests COMMAND macropad_tests)
