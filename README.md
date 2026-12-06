@@ -47,8 +47,8 @@ Any board with an **ESP32-S3** and native USB can be a keyboard. The classic ESP
 
 | Device | Screen | Status |
 |---|---|---|
-| M5Stack CoreS3 | 320x240 LCD, touch | 🟡 compiles, not tested |
-| M5Stack PaperS3 | 540x960 e-paper, touch | 🟡 compiles, not tested |
+| M5Stack CoreS3 | 320x240 LCD, touch | ✅ tested on hardware |
+| M5Stack PaperS3 | 540x960 e-paper, touch | ✅ tested on hardware |
 | M5StickC Plus, Core2, M5Paper | | ❌ classic ESP32, no native USB |
 
 Nothing else is needed: just the USB-C cable (a **data** cable) to the computer.
